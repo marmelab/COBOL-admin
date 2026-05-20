@@ -38,6 +38,8 @@
        01 WS-TSV-FILE-Z        PIC X(256)
            VALUE Z"/tmp/listdata.tsv".
        01 WS-ARRAY-MODE        PIC X(8) VALUE Z"array".
+    01 WS-CAN-CREATE        PIC S9(9) COMP-5 VALUE 0.
+    01 WS-CREATE-ACTION     PIC X(16) VALUE "create".
 
       *> HTML escaping
        01 WS-ESC-INPUT         PIC X(2048).
@@ -51,6 +53,7 @@
              10 WS-COL-REF-RES PIC X(64).
        01 WS-REF-RESULT        PIC X(64).
        01 WS-CELL-VALUE        PIC X(256).
+    01 WS-SKIP-COL          PIC 9 VALUE 0.
 
        LINKAGE SECTION.
        01 LS-HTML-BODY         PIC X(32768).
@@ -70,12 +73,14 @@
                 15 LS-RES-FIELD-TYPE PIC X(16).
                 15 LS-RES-FIELD-EDIT PIC 9.
        01 LS-RES-IDX           PIC 99.
+       01 LS-AUTH-PERMISSIONS  PIC X(4096).
 
        PROCEDURE DIVISION USING
            LS-HTML-BODY LS-HTML-LEN
            LS-RESOURCE-NAME LS-API-URL
            LS-PAGE LS-PER-PAGE LS-TOTAL-COUNT
-           LS-RESOURCE-TABLE LS-RES-IDX.
+           LS-RESOURCE-TABLE LS-RES-IDX
+           LS-AUTH-PERMISSIONS.
 
        MAIN-LOGIC.
            MOVE 1 TO WS-FETCH-OK
@@ -171,6 +176,13 @@
 
       *> Build HTML: heading, perPage selector, table, pagination
        BUILD-PAGE.
+           CALL "cobol_auth_can" USING
+               BY REFERENCE LS-AUTH-PERMISSIONS
+               BY REFERENCE LS-RESOURCE-NAME
+               BY REFERENCE WS-CREATE-ACTION
+               RETURNING WS-CAN-CREATE
+           END-CALL
+
       *> Heading with Create button
            STRING
                "<div class='show-header'>"
@@ -178,10 +190,20 @@
                "<h1>" DELIMITED BY SIZE
                LS-RESOURCE-NAME DELIMITED BY SPACE
                "</h1>" DELIMITED BY SIZE
-               "<a class='btn' href='/create/"
-                   DELIMITED BY SIZE
-               LS-RESOURCE-NAME DELIMITED BY SPACE
-               "'>Create</a></div>" DELIMITED BY SIZE
+               INTO LS-HTML-BODY WITH POINTER LS-HTML-LEN
+           END-STRING
+
+           IF WS-CAN-CREATE = 1
+               STRING
+                   "<a class='btn' href='/create/"
+                       DELIMITED BY SIZE
+                   LS-RESOURCE-NAME DELIMITED BY SPACE
+                   "'>Create</a>" DELIMITED BY SIZE
+                   INTO LS-HTML-BODY WITH POINTER LS-HTML-LEN
+               END-STRING
+           END-IF
+
+           STRING "</div>" DELIMITED BY SIZE
                INTO LS-HTML-BODY WITH POINTER LS-HTML-LEN
            END-STRING
 
@@ -249,13 +271,21 @@
 
            PERFORM VARYING WS-FIELD-IDX FROM 1 BY 1
                UNTIL WS-FIELD-IDX > LS-RES-FIELD-COUNT(LS-RES-IDX)
-               STRING
-                   "<th>" DELIMITED BY SIZE
-                   LS-RES-FIELD-NAME(LS-RES-IDX, WS-FIELD-IDX)
-                       DELIMITED BY SPACE
-                   "</th>" DELIMITED BY SIZE
-                   INTO LS-HTML-BODY WITH POINTER LS-HTML-LEN
-               END-STRING
+               MOVE 0 TO WS-SKIP-COL
+               IF LS-RESOURCE-NAME = "users"
+                   AND LS-RES-FIELD-NAME(
+                       LS-RES-IDX, WS-FIELD-IDX) = "roleId"
+                   MOVE 1 TO WS-SKIP-COL
+               END-IF
+               IF WS-SKIP-COL = 0
+                   STRING
+                       "<th>" DELIMITED BY SIZE
+                       LS-RES-FIELD-NAME(LS-RES-IDX, WS-FIELD-IDX)
+                           DELIMITED BY SPACE
+                       "</th>" DELIMITED BY SIZE
+                       INTO LS-HTML-BODY WITH POINTER LS-HTML-LEN
+                   END-STRING
+               END-IF
            END-PERFORM
 
            STRING
@@ -377,6 +407,12 @@
            .
 
        WRITE-CELL.
+           IF LS-RESOURCE-NAME = "users"
+               AND LS-RES-FIELD-NAME(LS-RES-IDX, WS-COL-IDX)
+                   = "roleId"
+               EXIT PARAGRAPH
+           END-IF
+
            STRING "<td>" DELIMITED BY SIZE
                INTO LS-HTML-BODY WITH POINTER LS-HTML-LEN
            END-STRING
